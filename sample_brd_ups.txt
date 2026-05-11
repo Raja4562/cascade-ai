@@ -1,0 +1,118 @@
+BUSINESS REQUIREMENTS DOCUMENT
+Project: Supply Chain Cost Intelligence Platform
+Client: UPS Enterprise Logistics Division
+Version: 2.1 | Date: 2025-01-15
+Prepared by: Strategy & Innovation Team
+
+1. EXECUTIVE SUMMARY
+UPS processes 24 million packages daily across 220 countries. Current cost tracking
+is siloed across 14 legacy systems with no unified view of cost-per-unit by carrier,
+region, product line, or warehouse. Manual reporting takes 3 weeks and is error-prone.
+This project will deliver a real-time cost intelligence platform powered by Snowflake,
+with automated KPI dashboards in Power BI and full Jira story management.
+
+2. BUSINESS PROBLEM
+Current state:
+- Cost per unit data lives in 14 disconnected systems (SAP, Oracle TMS, WMS, Carrier APIs)
+- Finance team spends 120 hours/month manually reconciling shipping costs
+- No visibility into cost breakdown: shipping ($2.10/unit avg), storage ($0.85/unit avg),
+  handling ($0.45/unit avg), total = $3.40/unit average
+- On-time delivery rate unknown at unit level — only tracked at shipment level
+- No carrier performance benchmarking
+
+Target state:
+- Unified cost per unit view: shipping + storage + handling + returns
+- Real-time Power BI dashboard updated every 4 hours
+- Automated anomaly alerts when cost per unit exceeds threshold
+- Carrier benchmarking: UPS Ground vs UPS Air vs 3PL partners
+- Regional cost breakdown: Northeast, Southeast, Midwest, West, International
+
+3. DATA SOURCES & INTEGRATIONS
+3.1 Carrier Data
+- UPS API: shipment tracking, weight, dimensions, service level, actual cost
+- FedEx API: competitive benchmarking data
+- Internal TMS (Oracle): planned vs actual freight cost per shipment
+
+3.2 Warehouse / Storage Data
+- WMS (Manhattan Associates): inventory days, storage cost per SKU per day
+- Distribution Center data: 12 DCs across North America
+- Storage cost: $0.85/cubic foot/month, variable by DC location
+
+3.3 Order / Product Data
+- SAP ERP: purchase orders, product master, SKU hierarchy, unit of measure
+- Returns management system: reverse logistics cost per unit
+
+4. KEY PERFORMANCE INDICATORS
+4.1 Primary KPIs
+- Cost Per Unit (CPU): target $3.00, current $3.40, threshold alert at $3.75
+- On-Time Delivery (OTD): target 98.5%, current 96.2%
+- Freight Cost as % of Revenue: target <8%, current 9.1%
+- Fill Rate: target 99%, current 97.3%
+- Carrier Utilisation: target 85%, current 78%
+
+4.2 Secondary KPIs
+- Average transit days by lane
+- Damage rate per carrier per lane
+- Returns processing cost per unit
+
+5. SNOWFLAKE DATA WAREHOUSE REQUIREMENTS
+5.1 Data Model
+The solution requires a star schema in Snowflake:
+- FACT_SHIPMENT_COSTS: one row per shipment leg with all cost components
+- DIM_CARRIER: carrier master (UPS, FedEx, DHL, 3PL partners)
+- DIM_WAREHOUSE: 12 distribution centers with cost rates
+- DIM_PRODUCT: SKU hierarchy, weight class, hazmat flag
+- DIM_DATE: standard date dimension with fiscal calendar
+- DIM_REGION: geographic hierarchy (country > state > metro > zip)
+
+5.2 Stored Procedures Required
+- SP_INGEST_CARRIER_API: daily pull from carrier APIs, deduplicate, load
+- SP_CALC_COST_PER_UNIT: aggregate shipping + storage + handling by SKU/date/region
+- SP_CARRIER_BENCHMARK: compute carrier performance scores vs SLA
+- SP_ANOMALY_DETECTION: flag cost outliers using statistical thresholds
+- SP_REFRESH_POWERBI: trigger Power BI dataset refresh after data load
+
+6. POWER BI DASHBOARD REQUIREMENTS
+6.1 Executive Dashboard (Page 1)
+- Cost Per Unit KPI card with trend arrow and threshold indicator
+- On-Time Delivery gauge
+- Total freight spend vs budget waterfall chart
+- Regional cost heatmap (US geographic map visual)
+- Top 10 highest-cost lanes table
+
+6.2 Carrier Performance (Page 2)
+- Carrier comparison matrix: CPU, OTD, damage rate, utilisation
+- SLA adherence trend by carrier (12-month rolling)
+- Cost per carrier per lane scatter plot
+
+6.3 Cost Breakdown (Page 3)
+- Stacked bar: shipping vs storage vs handling vs returns per month
+- SKU-level cost analysis with drill-through
+- DC cost comparison bar chart
+
+7. JIRA PROJECT STRUCTURE
+Project Key: SCRUM
+Epics required:
+- EP-1: Data Ingestion Pipeline (carrier APIs + WMS + SAP)
+- EP-2: Snowflake Data Model & Stored Procedures
+- EP-3: Power BI Dashboard Development
+- EP-4: Automated Alerting & Anomaly Detection
+- EP-5: Testing, UAT & Go-Live
+
+8. BUDGET & TIMELINE
+Total budget: $2.4M
+Timeline: 6 months (3 sprints x 2 months)
+Sprint 1: Data ingestion + Snowflake model
+Sprint 2: Stored procedures + Power BI MVP
+Sprint 3: Alerting + UAT + production go-live
+
+9. ASSUMPTIONS
+- Snowflake Enterprise tier already procured
+- Power BI Premium capacity available
+- Carrier API credentials obtainable within 2 weeks
+- IT security approval for cloud data transfer completed
+
+10. RISKS
+- Carrier API rate limits may restrict real-time data freshness
+- SAP integration complexity may extend Sprint 1 by 2 weeks
+- Data quality issues in legacy TMS may require additional cleansing effort
