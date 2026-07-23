@@ -12,6 +12,11 @@ import config
 
 logger = logging.getLogger("cascade.llm")
 
+# Local models are slower than cloud APIs, and the three agents can run
+# concurrently against a single Ollama instance. Keep this generous so a
+# long DDL generation does not abort mid-stream.
+OLLAMA_TIMEOUT = 600.0
+
 # ── Backend detection ────────────────────────────────────────────────────────
 
 def detect_backend() -> str:
@@ -67,7 +72,7 @@ async def _stream_ollama(prompt: str, system: str, max_tokens: int):
         "stream": True,
         "options": {"num_predict": max_tokens, "temperature": 0.3},
     }
-    async with httpx.AsyncClient(timeout=120) as client:
+    async with httpx.AsyncClient(timeout=OLLAMA_TIMEOUT) as client:
         async with client.stream("POST", f"{config.OLLAMA_HOST}/api/generate", json=payload) as resp:
             async for line in resp.aiter_lines():
                 if not line:

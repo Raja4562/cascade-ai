@@ -128,17 +128,154 @@ async def generate_snowflake_stream(doc_text: str, doc_meta: dict, stories: dict
     yield f"data: {json.dumps({'type': 'done', 'snowflake': parsed, 'raw': raw[:200]})}\n\n"
 
 
+def _strip_trailing_commas(text: str) -> str:
+    """Remove commas that directly precede a closing brace or bracket."""
+    return re.sub(r",(\s*[}\]])", r"\1", text)
+
+
+def _close_truncated(text: str) -> str:
+    """
+    Local models often stop mid-payload when they hit the token cap. Walk the
+    text tracking string state and nesting, drop any half-written trailing
+    fragment, then close whatever is still open so the result is parseable.
+    """
+    depth_stack = []
+    in_string = False
+    escaped = False
+    last_safe = -1  # index just after the last completed top-level-ish value
+
+    for i, ch in enumerate(text):
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch in "{[":
+            depth_stack.append(ch)
+        elif ch in "}]":
+            if depth_stack:
+                depth_stack.pop()
+        if not in_string and ch in "}]," and depth_stack:
+            last_safe = i
+
+    if not depth_stack and not in_string:
+        return text
+
+    # Cut back to the last completed element, then close open containers.
+    cut = text[: last_safe + 1] if last_safe > 0 else text
+    cut = cut.rstrip().rstrip(",")
+    # Recompute what remains open after the cut.
+    depth_stack = []
+    in_string = False
+    escaped = False
+    for ch in cut:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch in "{[":
+            depth_stack.append(ch)
+        elif ch in "}]":
+            if depth_stack:
+                depth_stack.pop()
+    if in_string:
+        cut += '"'
+    closers = {"{": "}", "[": "]"}
+    for opener in reversed(depth_stack):
+        cut += closers[opener]
+    return cut
+
+
+def _escape_raw_newlines(text: str) -> str:
+    """
+    DDL values span multiple lines. Models sometimes emit literal newlines
+    inside JSON strings, which is invalid. Escape control chars while inside
+    a string literal only.
+    """
+    out = []
+    in_string = False
+    escaped = False
+    for ch in text:
+        if in_string:
+            if escaped:
+                escaped = False
+                out.append(ch)
+                continue
+            if ch == "\\":
+                escaped = True
+                out.append(ch)
+                continue
+            if ch == '"':
+                in_string = False
+                out.append(ch)
+                continue
+            if ch == "\n":
+                out.append("\\n")
+                continue
+            if ch == "\r":
+                out.append("\\r")
+                continue
+            if ch == "\t":
+                out.append("\\t")
+                continue
+            out.append(ch)
+            continue
+        if ch == '"':
+            in_string = True
+        out.append(ch)
+    return "".join(out)
+
+
 def _safe_parse(raw: str) -> dict | None:
+    """
+    Tolerant JSON extraction. Local models wrap payloads in prose, add markdown
+    fences, leave trailing commas, emit literal newlines inside SQL strings, and
+    truncate at the token cap. Try progressively more aggressive repairs.
+    """
     clean = re.sub(r"```(?:json|sql)?\s*", "", raw)
     clean = re.sub(r"```\s*", "", clean).strip()
+
+    candidates = [clean]
+    # Narrow to the outermost JSON object if the model added commentary.
     try:
-        return json.loads(clean)
-    except Exception:
+        candidates.append(clean[clean.index("{") : clean.rindex("}") + 1])
+    except ValueError:
         pass
-    try:
-        start = clean.index("{")
-        end   = clean.rindex("}") + 1
-        return json.loads(clean[start:end])
-    except Exception:
-        pass
+    # Truncated payload: no closing brace at all.
+    if "{" in clean and "}" not in clean:
+        candidates.append(clean[clean.index("{") :])
+
+    repairs = (
+        lambda t: t,
+        _strip_trailing_commas,
+        _escape_raw_newlines,
+        lambda t: _strip_trailing_commas(_escape_raw_newlines(t)),
+        _close_truncated,
+        lambda t: _strip_trailing_commas(_close_truncated(t)),
+        lambda t: _strip_trailing_commas(_close_truncated(_escape_raw_newlines(t))),
+    )
+
+    for candidate in candidates:
+        for repair in repairs:
+            try:
+                result = json.loads(repair(candidate))
+            except Exception:
+                continue
+            if isinstance(result, dict) and (
+                result.get("tables") or result.get("procedures") or result.get("views")
+            ):
+                return result
+
+    logger.warning("Snowflake DDL parse failed; raw head: %s", raw[:200])
     return None
